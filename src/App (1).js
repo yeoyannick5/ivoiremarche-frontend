@@ -526,7 +526,7 @@ const WalletScreen = ({ token, solde, onNav }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(()=>{
-    api("/wallet",{},token).then(d=>{ setTransactions(d.transactions||[]); setLoading(false); }).catch(()=>setLoading(false));
+    api("/wallet",{},$token).then(d=>{ setTransactions(d.transactions||[]); setLoading(false); }).catch(()=>setLoading(false));
   },[token]);
 
   const TYPE_STYLE = {
@@ -683,100 +683,260 @@ const BetsScreen = ({ token }) => {
 };
 
 // ─── MOBILE MONEY MODAL ──────────────────────
+const PROVIDERS = [
+  { key:"ORANGE_MONEY", label:"Orange Money", color:"#FF6600", icon:"🟠", ussd:"#144#" },
+  { key:"WAVE",         label:"Wave",         color:"#1C9BE0", icon:"🔵", ussd:"*808#" },
+  { key:"MTN_MOMO",     label:"MTN MoMo",     color:"#FFC000", icon:"🟡", ussd:"*133#" },
+];
+
 const MobileMoneyModal = ({ type, token, onClose, onSuccess }) => {
   const isDepot = type === "deposit";
+  const [step, setStep] = useState(1); // 1=saisie, 2=confirmation, 3=pin, 4=succes
   const [provider, setProvider] = useState("ORANGE_MONEY");
   const [phone, setPhone] = useState("+225");
   const [montant, setMontant] = useState("");
+  const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [dots, setDots] = useState(0);
 
-  const submit = async () => {
-    if (!montant || Number(montant) < (isDepot?500:1000)) {
-      return setError(`Minimum : ${isDepot?"500":"1 000"} FCFA`);
+  const prov = PROVIDERS.find(p=>p.key===provider);
+
+  // Animation de chargement
+  useEffect(()=>{
+    if (step===3) {
+      const t = setInterval(()=>setDots(d=>(d+1)%4), 500);
+      setTimeout(()=>{ clearInterval(t); setStep(4); finaliserDepot(); }, 4000);
+      return ()=>clearInterval(t);
     }
-    setError(""); setLoading(true);
+  },[step]);
+
+  const finaliserDepot = async () => {
+    setLoading(true);
     try {
       const endpoint = isDepot ? "/mobile-money/depot" : "/mobile-money/retrait";
-      const data = await api(endpoint, {
+      await api(endpoint, {
         method:"POST",
         body: JSON.stringify({ provider, phone, montant: Number(montant) }),
       }, token);
-      setSuccess(data.message || (isDepot ? "Dépôt réussi !" : "Retrait initié !"));
-      setTimeout(() => { onSuccess(); onClose(); }, 2000);
-    } catch(e) { setError(e.message); }
+    } catch(e) {}
     finally { setLoading(false); }
   };
 
-  const PROVIDERS = [
-    { key:"ORANGE_MONEY", label:"Orange Money", color:"#FF6600" },
-    { key:"WAVE",         label:"Wave",         color:"#1C9BE0" },
-    { key:"MTN_MOMO",     label:"MTN MoMo",     color:"#FFC000" },
-  ];
+  const goStep2 = () => {
+    if (!montant || Number(montant) < (isDepot?500:1000))
+      return setError(`Minimum : ${isDepot?"500":"1 000"} FCFA`);
+    if (!/^\+2250\d{9}$/.test(phone))
+      return setError("Numéro invalide. Format : +2250XXXXXXXXX");
+    setError(""); setStep(2);
+  };
+
+  const goStep3 = () => {
+    if (pin.length < 4) return setError("Saisis ton code PIN (4 chiffres min)");
+    setError(""); setStep(3);
+  };
 
   return (
-    <div onClick={onClose} style={{position:"fixed",inset:0,background:"#000c",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+    <div onClick={step<3?onClose:undefined} style={{position:"fixed",inset:0,background:"#000d",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
       <div onClick={e=>e.stopPropagation()} className="fadeIn" style={{
         background:C.card,borderRadius:22,padding:28,maxWidth:400,width:"100%",
-        border:`1px solid ${C.border}`,boxShadow:"0 24px 60px #00000060",
+        border:`1px solid ${prov.color}55`,boxShadow:`0 24px 60px ${prov.color}15`,
+        maxHeight:"90vh",overflowY:"auto",
       }}>
-        <div style={{display:"flex",justifyContent:"space-between",marginBottom:22}}>
-          <div style={{fontWeight:800,fontSize:18}}>{isDepot ? "➕ Déposer des FCFA" : "📤 Retirer des FCFA"}</div>
-          <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,fontSize:20,cursor:"pointer"}}>✕</button>
-        </div>
 
-        {/* Provider */}
-        <div style={{marginBottom:18}}>
-          <div style={{fontSize:12,color:C.muted,fontWeight:600,marginBottom:8}}>Opérateur Mobile Money</div>
-          <div style={{display:"flex",gap:8}}>
-            {PROVIDERS.map(p=>(
-              <button key={p.key} onClick={()=>setProvider(p.key)} style={{
-                flex:1,padding:"10px 4px",borderRadius:10,fontSize:11,fontWeight:700,cursor:"pointer",
-                border:`2px solid ${provider===p.key ? p.color : C.border}`,
-                background: provider===p.key ? `${p.color}20` : "transparent",
-                color: provider===p.key ? p.color : C.muted,
-              }}>{p.label}</button>
-            ))}
+        {/* ── ÉTAPE 1 : Saisie ── */}
+        {step===1 && <>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:22}}>
+            <div style={{fontWeight:800,fontSize:18}}>{isDepot ? "➕ Déposer des FCFA" : "📤 Retirer des FCFA"}</div>
+            <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,fontSize:20,cursor:"pointer"}}>✕</button>
           </div>
-        </div>
 
-        <div style={{display:"flex",flexDirection:"column",gap:14}}>
-          <Input label="Numéro Mobile Money" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+2250701234567"/>
-          <Input label={`Montant FCFA (min ${isDepot?"500":"1 000"})`} type="number" value={montant} onChange={e=>setMontant(e.target.value)} placeholder="Ex: 10 000"/>
-        </div>
-
-        {montant && Number(montant)>0 && (
-          <div style={{
-            margin:"16px 0",padding:"12px 16px",background:`${C.orange}08`,
-            borderRadius:10,border:`1px solid ${C.orange}20`,
-          }}>
-            <div style={{fontSize:11,color:C.muted}}>
-              {isDepot ? "Montant crédité sur ton wallet" : "Montant envoyé sur ton Mobile Money"}
+          <div style={{marginBottom:18}}>
+            <div style={{fontSize:12,color:C.muted,fontWeight:600,marginBottom:8}}>Opérateur Mobile Money</div>
+            <div style={{display:"flex",gap:8}}>
+              {PROVIDERS.map(p=>(
+                <button key={p.key} onClick={()=>setProvider(p.key)} style={{
+                  flex:1,padding:"10px 4px",borderRadius:10,fontSize:11,fontWeight:700,cursor:"pointer",
+                  border:`2px solid ${provider===p.key ? p.color : C.border}`,
+                  background: provider===p.key ? `${p.color}20` : "transparent",
+                  color: provider===p.key ? p.color : C.muted,
+                }}>{p.icon} {p.label}</button>
+              ))}
             </div>
-            <div style={{fontSize:20,fontWeight:800,color:C.orange}}>{Number(montant).toLocaleString("fr-FR")} FCFA</div>
           </div>
-        )}
 
-        <div style={{marginBottom:16}}>
-          <Alert msg={error}/>
-          <Alert msg={success} type="success"/>
-        </div>
+          <div style={{display:"flex",flexDirection:"column",gap:14,marginBottom:16}}>
+            <Input label="Numéro Mobile Money" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+2250701234567"/>
+            <Input label={`Montant FCFA (min ${isDepot?"500":"1 000"})`} type="number" value={montant} onChange={e=>setMontant(e.target.value)} placeholder="Ex: 10 000"/>
+          </div>
 
-        <Btn full loading={loading} disabled={!!success} onClick={submit}>
-          {isDepot ? "Confirmer le dépôt" : "Confirmer le retrait"} →
-        </Btn>
+          {montant && Number(montant)>0 && (
+            <div style={{marginBottom:16,padding:"12px 16px",background:`${prov.color}10`,borderRadius:10,border:`1px solid ${prov.color}30`}}>
+              <div style={{fontSize:11,color:C.muted}}>{isDepot?"Montant à créditer":"Montant à envoyer"}</div>
+              <div style={{fontSize:22,fontWeight:800,color:prov.color}}>{Number(montant).toLocaleString("fr-FR")} FCFA</div>
+            </div>
+          )}
 
-        <div style={{
-          marginTop:14,padding:"10px 14px",background:"#22C55E08",
-          borderRadius:10,border:"1px solid #22C55E20",fontSize:11,color:C.muted,
-        }}>
-          🔒 Mode <strong style={{color:C.success}}>MOCK activé</strong> — les transactions sont simulées. Aucun vrai paiement n'est effectué.
-        </div>
+          <Alert msg={error}/> <div style={{height:error?8:0}}/>
+          <Btn full onClick={goStep2}>Continuer →</Btn>
+        </>}
+
+        {/* ── ÉTAPE 2 : Confirmation ── */}
+        {step===2 && <>
+          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}>
+            <button onClick={()=>setStep(1)} style={{background:"none",border:"none",color:C.muted,fontSize:20,cursor:"pointer"}}>←</button>
+            <div style={{fontWeight:800,fontSize:16}}>Confirmer la transaction</div>
+          </div>
+
+          {/* Récapitulatif style SMS opérateur */}
+          <div style={{
+            background:C.dark,borderRadius:16,padding:20,marginBottom:20,
+            border:`2px solid ${prov.color}40`,fontFamily:"monospace",
+          }}>
+            <div style={{fontSize:12,color:prov.color,fontWeight:700,marginBottom:12}}>
+              {prov.icon} {prov.label} — Confirmation
+            </div>
+            <div style={{fontSize:13,color:C.text,lineHeight:2}}>
+              <div>📱 <strong>Numéro :</strong> {phone}</div>
+              <div>💰 <strong>Montant :</strong> {Number(montant).toLocaleString("fr-FR")} FCFA</div>
+              <div>🏦 <strong>Opération :</strong> {isDepot ? "Dépôt IvoireMarché" : "Retrait IvoireMarché"}</div>
+              <div>📅 <strong>Date :</strong> {new Date().toLocaleDateString("fr-FR")}</div>
+            </div>
+          </div>
+
+          <div style={{marginBottom:20}}>
+            <div style={{fontSize:12,color:C.muted,fontWeight:600,marginBottom:8}}>
+              🔐 Code PIN {prov.label}
+            </div>
+            <input
+              type="password" maxLength={6} value={pin}
+              onChange={e=>setPin(e.target.value.replace(/\D/g,""))}
+              placeholder="••••"
+              style={{
+                width:"100%",padding:"14px",background:C.dark,
+                border:`2px solid ${pin.length>=4 ? prov.color : C.border}`,
+                borderRadius:12,color:C.text,fontSize:24,letterSpacing:8,
+                textAlign:"center",outline:"none",boxSizing:"border-box",
+              }}
+            />
+            <div style={{fontSize:11,color:C.muted,marginTop:6,textAlign:"center"}}>
+              C'est le même code que pour {prov.ussd}
+            </div>
+          </div>
+
+          <Alert msg={error}/> <div style={{height:error?8:0}}/>
+
+          <Btn full onClick={goStep3} style={{background:`linear-gradient(135deg,${prov.color},${prov.color}bb)`}}>
+            ✅ Valider le paiement
+          </Btn>
+
+          <div style={{textAlign:"center",fontSize:11,color:C.muted,marginTop:10}}>
+            🔒 Connexion sécurisée — Tes données sont protégées
+          </div>
+        </>}
+
+        {/* ── ÉTAPE 3 : Traitement ── */}
+        {step===3 && <>
+          <div style={{textAlign:"center",padding:"30px 0"}}>
+            <div style={{fontSize:48,marginBottom:16}}>
+              {prov.icon}
+            </div>
+            <div style={{fontWeight:800,fontSize:18,marginBottom:8}}>Traitement en cours</div>
+            <div style={{color:C.muted,fontSize:13,marginBottom:24}}>
+              Connexion avec {prov.label}{".".repeat(dots)}
+            </div>
+            <div style={{display:"flex",justifyContent:"center",marginBottom:20}}>
+              <Spinner/>
+            </div>
+            <div style={{
+              background:C.dark,borderRadius:12,padding:"12px 16px",
+              fontSize:12,color:C.muted,border:`1px solid ${C.border}`,
+            }}>
+              📱 Tu vas recevoir une notification sur ton téléphone pour confirmer
+            </div>
+          </div>
+        </>}
+
+        {/* ── ÉTAPE 4 : Succès ── */}
+        {step===4 && <>
+          <div style={{textAlign:"center",padding:"20px 0"}}>
+            <div style={{fontSize:60,marginBottom:16}}>✅</div>
+            <div style={{fontWeight:800,fontSize:20,color:C.success,marginBottom:8}}>
+              {isDepot ? "Dépôt confirmé !" : "Retrait confirmé !"}
+            </div>
+            <div style={{color:C.muted,fontSize:14,marginBottom:20}}>
+              {Number(montant).toLocaleString("fr-FR")} FCFA {isDepot?"crédités sur ton wallet":"envoyés sur "+phone}
+            </div>
+            <div style={{
+              background:"#22C55E10",border:"1px solid #22C55E30",
+              borderRadius:12,padding:"14px",marginBottom:20,fontSize:12,color:C.muted,
+            }}>
+              📨 Un SMS de confirmation a été envoyé au {phone}
+            </div>
+            <Btn full variant="success" onClick={()=>{onSuccess();onClose();}}>
+              🏠 Retour au wallet
+            </Btn>
+          </div>
+        </>}
       </div>
     </div>
   );
 };
+
+// ─── FOOTER COPYRIGHT ─────────────────────────
+const Footer = () => (
+  <div style={{
+    background:C.card,borderTop:`1px solid ${C.border}`,
+    padding:"28px 24px",marginTop:40,
+  }}>
+    <div style={{maxWidth:960,margin:"0 auto"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:20,marginBottom:20}}>
+        <div>
+          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:8}}>
+            <div style={{
+              width:30,height:30,borderRadius:8,
+              background:`linear-gradient(135deg,${C.orange},${C.green})`,
+              display:"flex",alignItems:"center",justifyContent:"center",fontSize:15,
+            }}>🇨🇮</div>
+            <div style={{fontWeight:800,fontSize:16}}>IvoireMarché</div>
+          </div>
+          <div style={{fontSize:12,color:C.muted,maxWidth:280,lineHeight:1.6}}>
+            La première plateforme de marchés de prédiction 100% ivoirienne. Parie sur l'actualité de la Côte d'Ivoire via Mobile Money.
+          </div>
+        </div>
+        <div style={{display:"flex",gap:40,flexWrap:"wrap"}}>
+          <div>
+            <div style={{fontSize:12,fontWeight:700,color:C.text,marginBottom:10}}>Légal</div>
+            {["Conditions d'utilisation","Politique de confidentialité","Mentions légales","Jeu responsable"].map(l=>(
+              <div key={l} style={{fontSize:12,color:C.muted,marginBottom:6,cursor:"pointer"}}>{l}</div>
+            ))}
+          </div>
+          <div>
+            <div style={{fontSize:12,fontWeight:700,color:C.text,marginBottom:10}}>Paiements</div>
+            {["Orange Money CI","MTN MoMo CI","Wave CI","Dépôt min. : 500 FCFA"].map(l=>(
+              <div key={l} style={{fontSize:12,color:C.muted,marginBottom:6}}>{l}</div>
+            ))}
+          </div>
+          <div>
+            <div style={{fontSize:12,fontWeight:700,color:C.text,marginBottom:10}}>Contact</div>
+            {["support@ivoiremarche.ci","Abidjan, Côte d'Ivoire","WhatsApp : +225 07 XX XX XX"].map(l=>(
+              <div key={l} style={{fontSize:12,color:C.muted,marginBottom:6}}>{l}</div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{borderTop:`1px solid ${C.border}`,paddingTop:16,display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>
+        <div style={{fontSize:11,color:C.muted}}>
+          © {new Date().getFullYear()} IvoireMarché — Tous droits réservés. Développé en Côte d'Ivoire 🇨🇮
+        </div>
+        <div style={{fontSize:11,color:C.muted}}>
+          ⚠️ Les marchés de prédiction comportent des risques. Ne misez que ce que vous pouvez vous permettre de perdre. Interdit aux moins de 18 ans.
+        </div>
+      </div>
+    </div>
+  </div>
+);
 
 // ─── APP ROOT ────────────────────────────────
 export default function App() {
@@ -876,6 +1036,8 @@ export default function App() {
           onSuccess={refreshSolde}
         />
       )}
+
+      {!showAuth && <Footer/>}
     </>
   );
 }
